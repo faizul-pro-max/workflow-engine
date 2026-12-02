@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Workflow Engine – Host App Demo</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 20px; color: #222; }
+  h1 { font-size: 20px; } h2 { font-size: 15px; margin: 20px 0 6px; }
+  section { border: 1px solid #ddd; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid #eee; padding: 4px 6px; text-align: left; }
+  tr.sel { background: #eef5ff; } tr { cursor: pointer; }
+  button { margin: 2px 4px 2px 0; } .err { color: #b00; } .ok { color: #070; }
+  .badge { padding: 1px 6px; border-radius: 4px; background: #eee; font-size: 12px; }
+  .COMPLETED { background: #d4f5d4; } .REJECTED { background: #f8d4d4; } .PENDING_APPROVAL { background: #fff1c2; }
+  pre { background: #f6f6f6; padding: 8px; max-height: 220px; overflow: auto; margin: 4px 0; }
+  .row { display: flex; gap: 12px; } .row > section { flex: 1; }
+</style>
+</head>
+<body>
+<h1>Workflow Engine – Host App Demo</h1>
+
+<section>
+  Acting as <select id="user"></select>
+  &nbsp; Roles: <span id="roles"></span>
+</section>
+
+<section>
+  <b>New shipment</b>
+  <input id="title" placeholder="Title" value="Laptops from Shenzhen">
+  Invoice amount <input id="amount" type="number" value="45000" style="width:90px">
+  <button onclick="createShipment()">Create</button>
+</section>
+
+<section>
+  <b>Shipments</b> (state/status update only when the engine's webhook arrives)
+  <table><thead><tr><th>ID</th><th>Title</th><th>Created by</th><th>State</th><th>Status</th></tr></thead>
+  <tbody id="shipments"></tbody></table>
+</section>
+
+<div class="row">
+  <section id="detail" hidden>
+    <b>Selected: <span id="d-id"></span></b>
+    <h2>1. Documents (feed the guards)</h2>
+    <label><input type="checkbox" data-doc="has_invoice"> has_invoice</label>
+    <label><input type="checkbox" data-doc="has_bol"> has_bol</label>
+    <label><input type="checkbox" data-doc="hs_verified"> hs_verified</label>
+    &nbsp; amount <input id="d-amount" type="number" style="width:90px">
+    <button onclick="saveDocs()">Save</button>
+    <h2>2. Actions available to <span id="d-user"></span></h2>
+    <input id="comment" placeholder="Comment (optional)" style="width:60%">
+    <div id="actions"></div>
+    <div id="msg"></div>
+    <h2>3. Audit trail <button onclick="loadAudit()">Refresh</button></h2>
+    <pre id="audit"></pre>
+  </section>
+  <section>
+    <b>Webhooks received</b> (signed, deduped)
+    <table><thead><tr><th>Event</th><th>Shipment</th><th>Actor</th><th>State</th><th>Status</th></tr></thead>
+    <tbody id="events"></tbody></table>
+  </section>
+</div>
+
+<script>
+const ALL_ROLES = ['agent_maker', 'compliance_checker', 'compliance_lead'];
+let state = { users: {}, shipments: [], events: [] };
+let selected = null; // shipment id
+const $ = (id) => document.getElementById(id);
+const me = () => $('user').value;
+
+// One helper for every call to the host backend.
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw data; // { code, message }
+  return data;
+}
+function show(text, ok) { $('msg').className = ok ? 'ok' : 'err'; $('msg').textContent = text; }
+
+// --- users & roles -------------------------------------------------------
+function renderUser() {
+  if (!$('user').options.length) {
+    for (const u of Object.keys(state.users)) $('user').add(new Option(u, u));
+  }
+  const mine = state.users[me()] || [];
+  $('roles').innerHTML = ALL_ROLES.map((r) =>
+    `<label><input type="checkbox" ${mine.includes(r) ? 'checked' : ''} onchange="setRole('${r}', this.checked)"> ${r}</label>`).join(' ');
+}
+async function setRole(role, on) {
+  const roles = (state.users[me()] || []).filter((r) => r !== role).concat(on ? [role] : []);
+  state.users = await api('PUT', `api/users/${me()}/roles`, { roles });
+  renderUser(); loadActions();
+}
+$('user').onchange = () => { renderUser(); loadActions(); };
+
+// --- shipments -------------------------------------------------------------
+async function createShipment() {
+  const s = await api('POST', 'api/shipments', { title: $('title').value, amount: $('amount').value, as: me() });
+  await refresh(); select(s.id);
+}
+function renderShipments() {
+  $('shipments').innerHTML = state.shipments.map((s) => `
+    <tr class="${s.id === selected ? 'sel' : ''}" onclick="select('${s.id}')">
+      <td>${s.id}</td><td>${s.title}</td><td>${s.createdBy}</td><td>${s.state}</td>
+      <td><span class="badge ${s.status}">${s.status}</span></td></tr>`).join('');
+}
+function select(id) {
+  selected = id;
+  const s = state.shipments.find((x) => x.id === id);
+  $('detail').hidden = false;
+  $('d-id').textContent = `${s.id} – ${s.title}`;
+  document.querySelectorAll('[data-doc]').forEach((c) => (c.checked = s.docs[c.dataset.doc]));
+  $('d-amount').value = s.amount;
+  show(''); renderShipments(); loadActions(); loadAudit();
+}
+async function saveDocs() {
+  const docs = {};
+  document.querySelectorAll('[data-doc]').forEach((c) => (docs[c.dataset.doc] = c.checked));
+  await api('PUT', `api/shipments/${selected}/docs`, { docs, amount: $('d-amount').value });
+  show('Documents saved', true); await refresh(); loadActions();
+}
+
+// --- actions -------------------------------------------------------------------
+async function loadActions() {
+  if (!selected) return;
+  $('d-user').textContent = me();
+  const items = await api('GET', `api/shipments/${selected}/actions?as=${me()}`);
+  $('actions').innerHTML = items.length ? items.map((t) => {
+    const info = t.approval ? ` (${t.approval.approve_count}/${t.approval.required_approvals} approvals)` : '';
+    const buttons = t.requires_approval
+      ? t.allowed_decisions.map((d) => `<button onclick="act('${t.id}', '${d}')">${d === 'APPROVE' ? 'Approve' : 'Reject'}</button>`).join('')
+      : `<button onclick="act('${t.id}')">Do it</button>`;
+    return `<div><b>${t.name}</b> → ${t.to_label || t.to}${info} ${buttons}</div>`;
+  }).join('') : '<i>No actions for this user right now.</i>';
+}
+async function act(transitionId, decision) {
+  try {
+    const r = await api('POST', `api/shipments/${selected}/actions/${transitionId}`, { as: me(), decision, comment: $('comment').value });
+    show(`${r.outcome}: now ${r.state} / ${r.status}` + (r.approval ? `, ${r.approval.remaining_approvals} approval(s) remaining` : ''), true);
+  } catch (e) {
+    show(`${e.code}: ${e.message}`);
+  }
+  $('comment').value = '';
+  loadActions(); loadAudit();
+}
+async function loadAudit() {
+  if (!selected) return;
+  const items = await api('GET', `api/shipments/${selected}/audit`);
+  $('audit').textContent = items.map((a) =>
+    `${a.occurred_at.slice(11, 19)}  ${a.action.padEnd(13)} ${a.from_state || '-'} → ${a.to_state}  by ${a.actor_id}` +
+    (a.details?.comment ? `  "${a.details.comment}"` : '')).join('\n');
+}
+
+// --- webhooks & polling -------------------------------------------------------
+function renderEvents() {
+  $('events').innerHTML = state.events.map((e) =>
+    `<tr><td>${e.type}</td><td>${e.shipment}</td><td>${e.actor}</td><td>${e.state}</td><td>${e.status}</td></tr>`).join('');
+}
+async function refresh() {
+  state = await api('GET', 'api/state');
+  renderUser(); renderShipments(); renderEvents();
+}
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+{
+  "name": "@workflow-engine/workflow-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Embeddable React Flow visual editor for Workflow & Approval Engine definitions",
+  "main": "./dist/lib/workflow-editor.js",
+  "module": "./dist/lib/workflow-editor.js",
+  "types": "./src/index.ts",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:lib": "vite build --mode lib",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "react": ">=18.3",
+    "react-dom": ">=18.3"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.12.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.0.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/lib/workflow-editor.js"
+    },
+    "./style.css": "./dist/lib/workflow-editor.css"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

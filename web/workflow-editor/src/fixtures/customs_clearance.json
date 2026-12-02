@@ -1,0 +1,77 @@
+{
+  "workflow_id": "wf_customs_clearance",
+  "name": "Customs Clearance",
+  "version": 1,
+  "initial_state": "draft",
+  "states": [
+    {
+      "id": "draft",
+      "label": "Draft",
+      "type": "INITIAL",
+      "category": "TODO"
+    },
+    {
+      "id": "pending_check",
+      "label": "Pending Checker",
+      "type": "INTERMEDIATE",
+      "category": "IN_PROGRESS"
+    },
+    {
+      "id": "approved",
+      "label": "Cleared for Submission",
+      "type": "FINAL",
+      "category": "DONE"
+    },
+    {
+      "id": "rejected",
+      "label": "Rejected",
+      "type": "FINAL",
+      "category": "DONE"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "tr_submit_review",
+      "name": "Submit for Verification",
+      "from": "draft",
+      "to": "pending_check",
+      "allowed_roles": [
+        "agent_maker"
+      ],
+      "guard_expression": "doc.has_invoice == true && doc.has_bol == true",
+      "approval_config": {
+        "required": false
+      },
+      "post_actions": [
+        {
+          "type": "WEBHOOK",
+          "target": "workflow.transition.completed"
+        }
+      ]
+    },
+    {
+      "id": "tr_approve",
+      "name": "Approve & Sign Off",
+      "from": "pending_check",
+      "to": "approved",
+      "allowed_roles": [
+        "compliance_checker",
+        "compliance_lead"
+      ],
+      "guard_expression": "invoice.amount <= 100000 || doc.hs_verified == true",
+      "approval_config": {
+        "required": true,
+        "strategy": "QUORUM",
+        "min_approvals": 2,
+        "prevent_self_approval": true,
+        "reject_state": "rejected"
+      },
+      "post_actions": [
+        {
+          "type": "WEBHOOK",
+          "target": "workflow.transition.completed"
+        }
+      ]
+    }
+  ]
+}

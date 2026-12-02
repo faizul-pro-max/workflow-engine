@@ -1,0 +1,62 @@
+name: workflow-engine
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: workflow
+      POSTGRES_PASSWORD: workflow
+      POSTGRES_DB: workflow
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workflow -d workflow"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  mongo:
+    image: mongo:7.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    # MongoDB recommends >= 64000 open files; Docker's default (1024 on many hosts) crashes
+    # WiredTiger once enough collections/indexes exist (e.g. the per-test databases of the contract suite).
+    ulimits:
+      nofile: {soft: 64000, hard: 64000}
+    ports: ["${MONGO_PORT:-27017}:27017"]
+    healthcheck:
+      # Initiates the single-node replica set on first run; healthy only once PRIMARY.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status() } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}) }; quit(db.hello().isWritablePrimary ? 0 : 1)"
+      interval: 2s
+      timeout: 5s
+      retries: 40
+      start_period: 5s
+    volumes: [mongodata:/data/db]
+
+  # Added by WP6 (profile so `make up` starts only the databases)
+  server:
+    profiles: ["app"]
+    build: .
+    environment:
+      DB_DRIVER: ${DB_DRIVER:-postgres}
+      POSTGRES_DSN: postgres://workflow:workflow@postgres:5432/workflow?sslmode=disable
+      MONGO_URI: mongodb://mongo:27017/?directConnection=true
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-secret}
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+
+  # Reverse proxy: one entry point on :8088 for the editor, the engine API and the host-app demo
+  # (deploy/nginx/nginx.conf). Host networking so it reaches processes on 127.0.0.1 (Linux).
+  nginx:
+    profiles: ["proxy"]
+    image: nginx:stable-alpine
+    network_mode: host
+    volumes: ["./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
+
+volumes: {pgdata: {}, mongodata: {}}
